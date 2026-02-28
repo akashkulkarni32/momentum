@@ -1,0 +1,110 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?
+  accounts      Account[]
+  sessions      Session[]
+  tasks         Task[]
+  occurrences   TaskOccurrence[]
+  createdAt     DateTime  @default(now())
+}
+
+model Task {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title     String
+  notes     String?
+  priority  String  @default("med") // low | med | high
+  isDeleted Boolean @default(false)
+
+  // Task modes: ANYTIME | DEADLINE | SCHEDULED
+  mode      String  @default("ANYTIME")
+
+  // DEADLINE mode fields
+  deadlineAt DateTime?
+
+  // SCHEDULED mode fields
+  startAt   DateTime?
+  endAt     DateTime?
+
+  // Recurrence rule stored as JSON
+  // { frequency: 'DAILY'|'WEEKLY'|'MONTHLY', interval: 1, byWeekdays: [0-6], monthDay: 1-31, startDate: ISO, endDate: ISO|null }
+  recurrenceRule Json?
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  occurrences TaskOccurrence[]
+}
+
+model TaskOccurrence {
+  id      String @id @default(cuid())
+  taskId  String
+  task    Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  dueDate    DateTime  // Date-only (stored as DateTime, normalized to midnight UTC)
+  dueStartAt DateTime? // For SCHEDULED occurrences
+  dueEndAt   DateTime? // For SCHEDULED occurrences
+
+  status      String    @default("PENDING") // PENDING | COMPLETED | FAILED
+  completedAt DateTime?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([taskId, dueDate])
+}
