@@ -359,7 +359,7 @@ export async function getInboxTasks(filter: "pending" | "completed" | "failed" |
         orderBy: { createdAt: "desc" },
     });
 
-    return tasks.filter((t: { occurrences: unknown[] }) => t.occurrences.length > 0 || filter === "pending");
+    return tasks.filter((t: { occurrences: unknown[] }) => t.occurrences.length > 0);
 }
 
 export async function getTodayData() {

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { format } from "date-fns";
+import { format, parse } from "date-fns";
 import {
     Dialog,
     DialogContent,
@@ -21,10 +21,9 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
 import { createTask, updateTask } from "@/actions/tasks";
 import { Task, RecurrenceRule } from "@/lib/types";
-import { Loader2, Repeat, AlertCircle } from "lucide-react";
+import { Loader2, Repeat, AlertCircle, Clock } from "lucide-react";
 
 interface TaskFormProps {
     open: boolean;
@@ -33,6 +32,83 @@ interface TaskFormProps {
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Generate time options in 15-min increments */
+function generateTimeOptions() {
+    const options: { label: string; value: string }[] = [];
+    for (let h = 0; h < 24; h++) {
+        for (let m = 0; m < 60; m += 15) {
+            const date = new Date(2000, 0, 1, h, m);
+            const label = format(date, "h:mm a");
+            const value = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+            options.push({ label, value });
+        }
+    }
+    return options;
+}
+
+const TIME_OPTIONS = generateTimeOptions();
+
+/** Combine a date string (yyyy-MM-dd) + time string (HH:mm) into ISO datetime */
+function combineDatetime(dateStr: string, timeStr: string): string {
+    return `${dateStr}T${timeStr}:00`;
+}
+
+/** Split ISO datetime into { date: "yyyy-MM-dd", time: "HH:mm" } */
+function splitDatetime(iso: Date | string | null | undefined): { date: string; time: string } {
+    if (!iso) return { date: format(new Date(), "yyyy-MM-dd"), time: "09:00" };
+    const d = new Date(iso);
+    const h = d.getHours();
+    const m = d.getMinutes();
+    // Round to nearest 15 min
+    const roundedM = Math.round(m / 15) * 15;
+    const hAdj = roundedM === 60 ? (h + 1) % 24 : h;
+    const mAdj = roundedM === 60 ? 0 : roundedM;
+    return {
+        date: format(d, "yyyy-MM-dd"),
+        time: `${String(hAdj).padStart(2, "0")}:${String(mAdj).padStart(2, "0")}`,
+    };
+}
+
+/** Accessible time picker with 15-min selects */
+function TimePicker({
+    id,
+    date,
+    time,
+    onDateChange,
+    onTimeChange,
+}: {
+    id: string;
+    date: string;
+    time: string;
+    onDateChange: (v: string) => void;
+    onTimeChange: (v: string) => void;
+}) {
+    return (
+        <div className="flex gap-2">
+            <Input
+                id={id}
+                type="date"
+                value={date}
+                onChange={(e) => onDateChange(e.target.value)}
+                className="flex-1"
+            />
+            <Select value={time} onValueChange={onTimeChange}>
+                <SelectTrigger className="w-36">
+                    <Clock className="h-3.5 w-3.5 mr-1 text-muted-foreground flex-shrink-0" />
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="max-h-60">
+                    {TIME_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+        </div>
+    );
+}
 
 export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
     const router = useRouter();
@@ -49,21 +125,19 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
     const [mode, setMode] = useState<"ANYTIME" | "DEADLINE" | "SCHEDULED">(
         editTask?.mode || "ANYTIME"
     );
-    const [deadlineAt, setDeadlineAt] = useState(
-        editTask?.deadlineAt
-            ? format(new Date(editTask.deadlineAt), "yyyy-MM-dd'T'HH:mm")
-            : ""
-    );
-    const [startAt, setStartAt] = useState(
-        editTask?.startAt
-            ? format(new Date(editTask.startAt), "yyyy-MM-dd'T'HH:mm")
-            : ""
-    );
-    const [endAt, setEndAt] = useState(
-        editTask?.endAt
-            ? format(new Date(editTask.endAt), "yyyy-MM-dd'T'HH:mm")
-            : ""
-    );
+
+    // Deadline fields (date + time separately)
+    const splitDeadline = splitDatetime(editTask?.deadlineAt);
+    const [deadlineDate, setDeadlineDate] = useState(splitDeadline.date);
+    const [deadlineTime, setDeadlineTime] = useState(splitDeadline.time);
+
+    // Scheduled fields
+    const splitStart = splitDatetime(editTask?.startAt);
+    const splitEnd = splitDatetime(editTask?.endAt);
+    const [startDate, setStartDate] = useState(splitStart.date);
+    const [startTime, setStartTime] = useState(splitStart.time);
+    const [endDate, setEndDate] = useState(splitEnd.date);
+    const [endTime, setEndTime] = useState(splitEnd.time);
 
     // Recurrence state
     const [isRecurring, setIsRecurring] = useState(!!editTask?.recurrenceRule);
@@ -71,16 +145,12 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
         rr?.frequency || "DAILY"
     );
     const [interval, setInterval] = useState(rr?.interval || 1);
-    const [byWeekdays, setByWeekdays] = useState<number[]>(
-        rr?.byWeekdays || []
-    );
+    const [byWeekdays, setByWeekdays] = useState<number[]>(rr?.byWeekdays || []);
     const [monthDay, setMonthDay] = useState<number>(rr?.monthDay || 1);
     const [recurrenceStartDate, setRecurrenceStartDate] = useState(
         rr?.startDate || format(new Date(), "yyyy-MM-dd")
     );
-    const [recurrenceEndDate, setRecurrenceEndDate] = useState(
-        rr?.endDate || ""
-    );
+    const [recurrenceEndDate, setRecurrenceEndDate] = useState(rr?.endDate || "");
 
     const toggleWeekday = (day: number) => {
         setByWeekdays((prev) =>
@@ -96,8 +166,7 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
             setError("Title is required");
             return;
         }
-
-        if (mode === "SCHEDULED" && (!startAt || !endAt)) {
+        if (mode === "SCHEDULED" && (!startDate || !endDate)) {
             setError("Scheduled tasks require start and end times");
             return;
         }
@@ -120,9 +189,18 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
                     notes: notes.trim() || undefined,
                     priority,
                     mode,
-                    deadlineAt: mode === "DEADLINE" && deadlineAt ? deadlineAt : null,
-                    startAt: mode === "SCHEDULED" && startAt ? startAt : null,
-                    endAt: mode === "SCHEDULED" && endAt ? endAt : null,
+                    deadlineAt:
+                        mode === "DEADLINE" && deadlineDate
+                            ? combineDatetime(deadlineDate, deadlineTime)
+                            : null,
+                    startAt:
+                        mode === "SCHEDULED" && startDate
+                            ? combineDatetime(startDate, startTime)
+                            : null,
+                    endAt:
+                        mode === "SCHEDULED" && endDate
+                            ? combineDatetime(endDate, endTime)
+                            : null,
                     recurrenceRule,
                 };
 
@@ -138,12 +216,6 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
                 setError(err.message || "Something went wrong");
             }
         });
-    };
-
-    const priorityColors = {
-        low: "success" as const,
-        med: "warning" as const,
-        high: "destructive" as const,
     };
 
     return (
@@ -187,7 +259,7 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
                         />
                     </div>
 
-                    {/* Priority + Mode row */}
+                    {/* Priority + Mode */}
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                             <Label>Priority</Label>
@@ -221,37 +293,41 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
                         </div>
                     </div>
 
-                    {/* Mode-specific fields */}
+                    {/* DEADLINE: date + 15-min time picker */}
                     {mode === "DEADLINE" && (
                         <div className="space-y-1.5">
-                            <Label htmlFor="deadlineAt">Deadline</Label>
-                            <Input
-                                id="deadlineAt"
-                                type="datetime-local"
-                                value={deadlineAt}
-                                onChange={(e) => setDeadlineAt(e.target.value)}
+                            <Label>Deadline</Label>
+                            <TimePicker
+                                id="deadline"
+                                date={deadlineDate}
+                                time={deadlineTime}
+                                onDateChange={setDeadlineDate}
+                                onTimeChange={setDeadlineTime}
                             />
                         </div>
                     )}
 
+                    {/* SCHEDULED: start + end with 15-min time pickers */}
                     {mode === "SCHEDULED" && (
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-3">
                             <div className="space-y-1.5">
-                                <Label htmlFor="startAt">Start Time *</Label>
-                                <Input
-                                    id="startAt"
-                                    type="datetime-local"
-                                    value={startAt}
-                                    onChange={(e) => setStartAt(e.target.value)}
+                                <Label>Start Time *</Label>
+                                <TimePicker
+                                    id="start"
+                                    date={startDate}
+                                    time={startTime}
+                                    onDateChange={setStartDate}
+                                    onTimeChange={setStartTime}
                                 />
                             </div>
                             <div className="space-y-1.5">
-                                <Label htmlFor="endAt">End Time *</Label>
-                                <Input
-                                    id="endAt"
-                                    type="datetime-local"
-                                    value={endAt}
-                                    onChange={(e) => setEndAt(e.target.value)}
+                                <Label>End Time *</Label>
+                                <TimePicker
+                                    id="end"
+                                    date={endDate}
+                                    time={endTime}
+                                    onDateChange={setEndDate}
+                                    onTimeChange={setEndTime}
                                 />
                             </div>
                         </div>
@@ -262,13 +338,13 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
                         <button
                             type="button"
                             onClick={() => setIsRecurring(!isRecurring)}
-                            className="flex items-center gap-2 text-sm font-medium text-foreground hover:text-primary transition-colors"
+                            className="flex items-center gap-2 text-sm font-medium text-foreground hover:text-primary transition-colors w-full"
                         >
                             <Repeat className="h-4 w-4" />
                             {isRecurring ? "Recurring (on)" : "Make Recurring"}
                             <div
                                 className={`ml-auto w-10 h-5 rounded-full transition-colors ${isRecurring ? "bg-primary" : "bg-muted"
-                                    } relative`}
+                                    } relative flex-shrink-0`}
                             >
                                 <div
                                     className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${isRecurring ? "translate-x-5" : "translate-x-0"
@@ -308,7 +384,7 @@ export function TaskForm({ open, onClose, editTask }: TaskFormProps) {
                                                     setInterval(Math.max(1, parseInt(e.target.value) || 1))
                                                 }
                                             />
-                                            <span className="text-sm text-muted-foreground">
+                                            <span className="text-sm text-muted-foreground whitespace-nowrap">
                                                 {frequency === "DAILY"
                                                     ? "day(s)"
                                                     : frequency === "WEEKLY"
